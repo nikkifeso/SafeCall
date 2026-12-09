@@ -1,0 +1,22 @@
+{
+  "name": "safecall",
+  "version": "0.1.0",
+  "description": "SafeCall: Phaser + Next.js, tilemap, player movement, hazard interaction via React dialog",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev -p 8080",
+    "build": "next build"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "phaser": "4.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5"
+  }
+}
