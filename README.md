@@ -22,6 +22,7 @@ Structure:
 - src/game/data/hazards.ts   scenario content: Shivani's texts and sources
 - src/game/rules.ts          hazard states, scoring, XP and the consequence chain; no Phaser or React
 - src/game/coach.ts          rule-based coach debrief and reflection question
+- src/game/progress.ts       saved progress in localStorage: mission in progress and best results
 - src/game/scenes/Factory.ts tilemap, player, hazards, near-miss scene, EventBus events
 - src/App.tsx                HUD, decision dialog, near-miss, exit and results screens
 - public/ui/                 UI icons from Afreen's art pack (safecall_art_pack/)

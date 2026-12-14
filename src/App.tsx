@@ -7,11 +7,29 @@ import {
 } from './game/rules';
 import { debrief, NEAR_MISS_MESSAGE } from './game/coach';
 import { HAZARDS, type Hazard } from './game/data/hazards';
+import {
+    loadProgress, saveMission, clearMission, recordResult, type SavedMission, type BestResults, type Point,
+} from './game/progress';
 
 interface Outcome { index: number; safe: boolean; feedback: string; outcome: string; canRetry: boolean; }
 
 // intro -> playing -> (near-miss-scene -> near-miss -> playing)? -> (confirm-exit -> playing)* -> results
 type Phase = 'intro' | 'playing' | 'near-miss-scene' | 'near-miss' | 'confirm-exit' | 'results';
+
+// Phases during which the mission in progress is saved
+const inMission = (p: Phase) => p !== 'intro' && p !== 'results';
+
+// Ask the scene where the player is. EventBus runs handlers synchronously, so the reply
+// arrives before emit() returns.
+function playerPosition (): Point | null
+{
+    let pos: Point | null = null;
+    const onPosition = (p: Point) => { pos = p; };
+    EventBus.on('player:position', onPosition);
+    EventBus.emit('player:get-position');
+    EventBus.off('player:position', onPosition);
+    return pos;
+}
 
 const STATUS_LABEL = { resolved: 'Resolved', unsafe: 'Unsafe', missed: 'Missed' } as const;
 
@@ -34,9 +52,17 @@ function App()
     const [mission, setMission] = useState<MissionState>(createMission);
     const [selected, setSelected] = useState(-1); // option highlighted with the arrow keys; -1 = none
 
-    // Latest mission for event handlers registered once
+    // Saved progress (localStorage): a mission to continue, and best results
+    const [saved, setSaved] = useState<SavedMission | null>(() => loadProgress().current);
+    const [best, setBest] = useState<BestResults | null>(() => loadProgress().best);
+    const [newBest, setNewBest] = useState({ score: false, xp: false });
+    const resultRecorded = useRef(false);
+
+    // Latest mission and phase for event handlers registered once
     const missionRef = useRef(mission);
     missionRef.current = mission;
+    const phaseRef = useRef(phase);
+    phaseRef.current = phase;
 
     // Consequence chain: record the near-miss and play the scene
     const startNearMiss = () => {
@@ -73,9 +99,60 @@ function App()
     }, []);
 
     const startMission = () => {
+        resultRecorded.current = false;
         setPhase('playing');
         EventBus.emit('mission:start');
     };
+
+    // Briefing with a saved mission: continue it, or discard it and start fresh
+    const continueMission = () => {
+        if (!saved) return;
+        setMission(saved.mission);
+        setSaved(null);
+        EventBus.emit('mission:restore', saved.mission, saved.player);
+        startMission();
+        if (nearMissDue(saved.mission)) startNearMiss(); // saved between the choice and Continue
+    };
+
+    const startOver = () => {
+        clearMission();
+        setSaved(null);
+        startMission();
+    };
+
+    // Save the mission in progress whenever it changes...
+    useEffect(() => {
+        if (inMission(phase)) saveMission(mission, playerPosition());
+    }, [mission, phase]);
+
+    // ...and the player position every few seconds and when the tab is hidden or closed
+    useEffect(() => {
+        const save = () => {
+            if (inMission(phaseRef.current)) saveMission(missionRef.current, playerPosition());
+        };
+        const onVisibility = () => { if (document.visibilityState === 'hidden') save(); };
+        const timer = window.setInterval(save, 5000);
+        window.addEventListener('pagehide', save);
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener('pagehide', save);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, []);
+
+    // Mission finished: update best results (once per mission) and drop the in-progress save
+    useEffect(() => {
+        if (phase !== 'results' || resultRecorded.current) return;
+        resultRecorded.current = true;
+        const result = summarise(missionRef.current);
+        const { previous, best: updated } = recordResult(result);
+        setBest(updated);
+        setNewBest({
+            score: !!previous && result.score > previous.score,
+            xp: !!previous && result.xp > previous.xp,
+        });
+    }, [phase]);
 
     const choose = (choiceId: string) => {
         if (!active || outcome) return;
@@ -115,6 +192,7 @@ function App()
     };
 
     const playAgain = () => {
+        setNewBest({ score: false, xp: false });
         setMission(createMission());
         setSceneReady(false);
         setPhase('intro');
@@ -122,6 +200,7 @@ function App()
     };
 
     const summary = summarise(mission);
+    const savedSummary = saved ? summarise(saved.mission) : null;
     const coach = debrief(summary);
     const notFound = HAZARDS.filter((h) => mission.hazards[h.id].attempts === 0).length;
     const retryOpen = HAZARDS.filter((h) => mission.hazards[h.id].attempts > 0 && canInspect(mission, h.id)).length;
@@ -189,7 +268,7 @@ function App()
             } else if (active && outcome) {
                 done(); // Not E: Phaser would also see that E press and reopen the hazard
             } else if (phase === 'intro' && sceneReady) {
-                startMission();
+                if (saved) continueMission(); else startMission();
             } else if (phase === 'near-miss') {
                 resumeAfterNearMiss();
             } else if (phase === 'results') {
@@ -228,22 +307,39 @@ function App()
                 {phase === 'intro' && (
                     <div className="dialog" role="dialog" aria-label="Mission briefing">
                         <h2 className="with-icon"><img src="/ui/icon_safety.png" alt="" /> Mission 1: Factory floor</h2>
-                        <p>
-                            Your shift is starting. There are {HAZARDS.length} hazards hidden on this
-                            factory floor. Find each one, inspect it and make the safe call.
-                        </p>
+                        {savedSummary ? (
+                            <p>
+                                You have a mission in progress: {savedSummary.hazardsFound} of {savedSummary.hazardsTotal} hazards
+                                found, score {savedSummary.score} / {savedSummary.maxScore}. Continue where you left off, or
+                                start over.
+                            </p>
+                        ) : (
+                            <p>
+                                Your shift is starting. There are {HAZARDS.length} hazards hidden on this
+                                factory floor. Find each one, inspect it and make the safe call.
+                            </p>
+                        )}
                         <ul>
                             <li>Move with WASD or the arrow keys.</li>
                             <li>Walk up to a hazard and press E to inspect it.</li>
                             <li>An unsafe choice can be retried once: come back to the hazard.</li>
                             <li>When you are done, walk to the green <strong>Mission exit</strong>.</li>
                         </ul>
+                        {best && (
+                            <p className="best">
+                                <strong>Your best:</strong> score {best.score} / {summary.maxScore} · {best.xp} XP ·{' '}
+                                {best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed
+                            </p>
+                        )}
                         <div className="actions">
-                            <button className="button primary" onClick={startMission} disabled={!sceneReady}>
-                                {sceneReady ? 'Start mission' : 'Loading…'}
+                            {saved && (
+                                <button className="button" onClick={startOver} disabled={!sceneReady}>Start over</button>
+                            )}
+                            <button className="button primary" onClick={saved ? continueMission : startMission} disabled={!sceneReady}>
+                                {!sceneReady ? 'Loading…' : saved ? 'Continue mission' : 'Start mission'}
                             </button>
                         </div>
-                        <p className="keys">Press Enter to start</p>
+                        <p className="keys">Press Enter to {saved ? 'continue' : 'start'}</p>
                     </div>
                 )}
 
@@ -337,10 +433,15 @@ function App()
                         <h2 className="title-bar">Mission complete</h2>
                         <div className="results-grid">
                             <dl className="stats">
-                                <dt>Final score</dt><dd>{summary.score} / {summary.maxScore}</dd>
+                                <dt>Final score</dt>
+                                <dd>
+                                    {summary.score} / {summary.maxScore}
+                                    {newBest.score && <span className="badge">New best</span>}
+                                </dd>
                                 <dt>XP earned</dt>
                                 <dd>
                                     {summary.xp}
+                                    {newBest.xp && <span className="badge">New best</span>}
                                     {summary.bonuses.allFound > 0 && <small> +{summary.bonuses.allFound} all found</small>}
                                     {summary.bonuses.noUnsafeChoices > 0 && <small> +{summary.bonuses.noUnsafeChoices} no unsafe choices</small>}
                                     {summary.bonuses.nearMiss < 0 && <small> {summary.bonuses.nearMiss} near-miss</small>}
@@ -348,6 +449,15 @@ function App()
                                 <dt>Hazards found</dt><dd>{summary.hazardsFound} of {summary.hazardsTotal}</dd>
                                 <dt>Choices</dt><dd>Safe {summary.safeChoices} · Unsafe {summary.unsafeChoices}</dd>
                                 <dt>Near-miss triggered</dt><dd>{summary.nearMiss ? 'Yes' : 'No'}</dd>
+                                {best && (
+                                    <>
+                                        <dt>Your best</dt>
+                                        <dd>
+                                            {best.score} / {summary.maxScore} · {best.xp} XP
+                                            <small>{best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed</small>
+                                        </dd>
+                                    </>
+                                )}
                             </dl>
                             <ul className="hazard-list">
                                 {summary.hazardStatus.map((h) => (

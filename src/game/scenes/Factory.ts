@@ -1,7 +1,8 @@
 import * as Phaser from 'phaser';
 import { EventBus } from '../EventBus';
 import { HAZARDS } from '../data/hazards';
-import { CHAIN_HAZARD, CHAIN_RADIUS_TILES } from '../rules';
+import { CHAIN_HAZARD, CHAIN_RADIUS_TILES, canInspect, type MissionState } from '../rules';
+import type { Point } from '../progress';
 import { GAME_FONT } from '../fonts';
 
 // 64px tiles = the art pack's native size, so the canvas renders sharp instead of being upscaled.
@@ -168,9 +169,13 @@ export class Factory extends Phaser.Scene
         EventBus.on('mission:restart', this.restart, this);
         EventBus.on('chain:state', this.onChainState, this);
         EventBus.on('chain:play', this.playNearMiss, this);
+        EventBus.on('mission:restore', this.restore, this);            // continue a saved mission
+        EventBus.on('player:get-position', this.reportPosition, this); // React saves progress
         this.events.once('shutdown', () => {
             EventBus.off('chain:state', this.onChainState, this);
             EventBus.off('chain:play', this.playNearMiss, this);
+            EventBus.off('mission:restore', this.restore, this);
+            EventBus.off('player:get-position', this.reportPosition, this);
             EventBus.off('hazard:decided', this.onDecided, this);
             EventBus.off('mission:start', this.unlock, this);
             EventBus.off('mission:resume', this.unlock, this);
@@ -303,6 +308,13 @@ export class Factory extends Phaser.Scene
     // canRetry: the choice was unsafe and the one retry is still available
     private onDecided (hazardId: string, safe: boolean, canRetry: boolean)
     {
+        this.markHazard(hazardId, safe, canRetry);
+        this.locked = false;
+    }
+
+    // Marker after a decision: orange "!" while a retry is open, otherwise a green or red check
+    private markHazard (hazardId: string, safe: boolean, canRetry: boolean)
+    {
         const marker = this.markers.get(hazardId);
         if (canRetry) {
             marker?.setTint(0xff8800); // still open: orange "!"
@@ -313,7 +325,34 @@ export class Factory extends Phaser.Scene
                 marker.setTexture('check').setTint(safe ? 0x33cc66 : 0xff4444);
             }
         }
-        this.locked = false;
+    }
+
+    // Continue a saved mission: markers, player position and the pending near-miss.
+    // Called on a fresh scene, before the mission starts.
+    private restore (mission: MissionState, player: Point | null)
+    {
+        for (const h of HAZARDS) {
+            const saved = mission.hazards[h.id];
+            if (saved.attempts > 0) this.markHazard(h.id, saved.state === 'resolved', canInspect(mission, h.id));
+        }
+
+        // Only restore a position on walkable ground inside the map (the map may have changed)
+        const tile = player && this.map.getTileAtWorldXY(player.x, player.y);
+        if (player && tile && ![WALL, MACHINE].includes(tile.index)) this.player.setPosition(player.x, player.y);
+
+        this.chainArmed = mission.chain.armed && !mission.chain.fired;
+        if (this.chainArmed) {
+            // Resumed next to the spill: like after the choice, walk away and come back to trigger it
+            const spill = HAZARDS.find((h) => h.id === CHAIN_HAZARD)!;
+            const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, (spill.col + 0.5) * TILE, (spill.row + 0.5) * TILE);
+            this.nearSpill = d <= CHAIN_RADIUS_TILES * TILE;
+        }
+    }
+
+    // Synchronous reply: EventBus handlers run immediately, so React gets the position in the same call
+    private reportPosition ()
+    {
+        EventBus.emit('player:position', { x: this.player.x, y: this.player.y } satisfies Point);
     }
 
     // Tileset strip composed from the art pack tiles, plus small textures the pack does not include.
