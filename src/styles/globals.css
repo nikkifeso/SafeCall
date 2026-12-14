@@ -93,6 +93,35 @@ body {
     align-items: center;
     gap: 10px;
 }
+/* Room for the close button at the upper right */
+.has-close > h2 { padding-right: 52px; }
+.has-close > .title-bar { padding-right: 60px; }
+
+.close {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 1;
+    width: 44px;               /* art pack: minimum 44px hit target */
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.close img { width: 28px; height: 28px; }
+.close:hover { background: rgba(0, 0, 0, 0.08); }
+.close:focus-visible { outline: 3px solid var(--red); outline-offset: 1px; }
+/* Dialogs whose header is a dark title bar */
+.decision > .close:hover, .near-miss > .close:hover { background: rgba(255, 255, 255, 0.14); }
+
+.with-icon { display: flex; align-items: center; gap: 8px; }
+h2.with-icon img { width: 30px; height: 30px; }
+h3.with-icon img { width: 24px; height: 24px; }
+
 .title-bar.warning { border-bottom: 4px solid var(--yellow); }
 .title-bar img { width: 28px; height: 28px; }
 

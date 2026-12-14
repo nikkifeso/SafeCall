@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import { EventBus } from '../EventBus';
 import { HAZARDS } from '../data/hazards';
 import { CHAIN_HAZARD, CHAIN_RADIUS_TILES } from '../rules';
+import { GAME_FONT } from '../fonts';
 
 // 64px tiles = the art pack's native size, so the canvas renders sharp instead of being upscaled.
 // The pixel values below were tuned at 32px tiles; PX scales them.
@@ -40,7 +41,7 @@ export class Factory extends Phaser.Scene
 {
     private player!: Phaser.Physics.Arcade.Sprite;
     private keys!: Record<string, Phaser.Input.Keyboard.Key>;
-    private prompt!: Phaser.GameObjects.Text;
+    private prompt!: Phaser.GameObjects.Container;
     private map!: Phaser.Tilemaps.Tilemap;
     private locked = true;                // frozen until the intro is dismissed
     private closed = new Set<string>();   // no further inspection possible
@@ -56,6 +57,7 @@ export class Factory extends Phaser.Scene
     // Keys match the code-drawn fallbacks in makeTextures(), which are skipped once these load.
     preload ()
     {
+        this.load.image('icon-inspect', '/ui/icon_inspect.png'); // before setPath, which prefixes later files
         this.load.setPath('/assets');
         this.load.image('player', 'characters/player.png');
 
@@ -116,7 +118,7 @@ export class Factory extends Phaser.Scene
             if (t.index !== EXIT) return;
             // Right-aligned to the tile so the label stays inside the view next to the right wall
             this.add.text(t.getRight(), t.pixelY - 2 * PX, 'MISSION EXIT', {
-                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600', color: '#ffffff',
                 backgroundColor: '#2e9e5bcc', padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(1, 1).setDepth(5);
         });
@@ -126,7 +128,7 @@ export class Factory extends Phaser.Scene
         map.forEachTile((t) => {
             if (t.index !== START) return;
             this.add.text(t.pixelX, t.pixelY - 2 * PX, 'START', {
-                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600', color: '#ffffff',
                 backgroundColor: '#29363Dcc', padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(0, 1).setDepth(5);
         });
@@ -155,10 +157,7 @@ export class Factory extends Phaser.Scene
 
         this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT') as Record<string, Phaser.Input.Keyboard.Key>;
 
-        this.prompt = this.add.text(0, 0, 'Press E to inspect', {
-            fontFamily: 'Arial', fontSize: `${14 * PX}px`, color: '#ffffff', backgroundColor: '#40515A',
-            padding: { x: 6 * PX, y: 3 * PX },
-        }).setOrigin(0.5, 1).setDepth(10).setVisible(false);
+        this.prompt = this.makeInspectPrompt();
 
         this.input.keyboard!.on('keydown-E', this.tryInspect, this);
 
@@ -266,7 +265,7 @@ export class Factory extends Phaser.Scene
                   onStart: () => {
                       this.cameras.main.shake(220, 0.006);
                       const shout = this.add.text(sx, sy - 30 * PX, 'Whoa!', {
-                          fontFamily: 'Arial', fontSize: `${14 * PX}px`, fontStyle: 'bold', color: '#E50046',
+                          fontFamily: GAME_FONT, fontSize: `${16 * PX}px`, fontStyle: '600', color: '#E50046',
                           backgroundColor: '#ffffffdd', padding: { x: 5, y: 2 },
                       }).setOrigin(0.5, 1).setDepth(11);
                       this.tweens.add({ targets: shout, alpha: 0, delay: 1200, duration: 400, onComplete: () => shout.destroy() });
@@ -280,6 +279,26 @@ export class Factory extends Phaser.Scene
     }
 
     private restart () { this.scene.restart(); }
+
+    // "Press E to inspect" pill (art pack screen guidance): slate pill with the inspect icon.
+    // The icon is slate itself, so it sits on a light circle. Origin is the pill's bottom centre.
+    private makeInspectPrompt (): Phaser.GameObjects.Container
+    {
+        const h = 26 * PX, pad = 4 * PX, r = h / 2 - pad;
+        const text = this.add.text(0, 0, 'Press E to inspect', {
+            fontFamily: GAME_FONT, fontSize: `${16 * PX}px`, fontStyle: '500', color: '#ffffff',
+        }).setOrigin(0, 0.5);
+        const w = pad + 2 * r + 5 * PX + text.width + 10 * PX;
+        const left = -w / 2, mid = -h / 2;
+
+        const bg = this.add.graphics()
+            .fillStyle(0x40515a, 1).fillRoundedRect(left, -h, w, h, h / 2)
+            .fillStyle(0xf3f0e8, 1).fillCircle(left + pad + r, mid, r);
+        const icon = this.add.image(left + pad + r, mid, 'icon-inspect').setDisplaySize(1.5 * r, 1.5 * r);
+        text.setPosition(left + pad + 2 * r + 5 * PX, mid);
+
+        return this.add.container(0, 0, [bg, icon, text]).setDepth(10).setVisible(false);
+    }
 
     // canRetry: the choice was unsafe and the one retry is still available
     private onDecided (hazardId: string, safe: boolean, canRetry: boolean)

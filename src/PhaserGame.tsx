@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef } from 'react';
 import StartGame from './game/main';
 import { EventBus } from './game/EventBus';
+import { loadGameFonts } from './game/fonts';
 
 export interface IRefPhaserGame
 {
@@ -19,8 +20,12 @@ export const PhaserGame = forwardRef<IRefPhaserGame, IProps>(function PhaserGame
 
     useLayoutEffect(() =>
     {
-        if (game.current === null)
+        let cancelled = false;
+
+        // In-game labels use Barlow Condensed, so start Phaser once the font is loaded
+        loadGameFonts().then(() =>
         {
+            if (cancelled || game.current !== null) return;
 
             game.current = StartGame("game-container");
 
@@ -31,11 +36,11 @@ export const PhaserGame = forwardRef<IRefPhaserGame, IProps>(function PhaserGame
             {
                 ref.current = { game: game.current, scene: null };
             }
-
-        }
+        });
 
         return () =>
         {
+            cancelled = true;
             if (game.current)
             {
                 game.current.destroy(true);

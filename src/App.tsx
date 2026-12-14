@@ -15,6 +15,16 @@ type Phase = 'intro' | 'playing' | 'near-miss-scene' | 'near-miss' | 'confirm-ex
 
 const STATUS_LABEL = { resolved: 'Resolved', unsafe: 'Unsafe', missed: 'Missed' } as const;
 
+// Close icon at the dialog's upper right (art pack: 44px hit target). Escape does the same.
+function CloseButton({ onClick }: { onClick: () => void })
+{
+    return (
+        <button className="close" onClick={onClick} aria-label="Close" title="Close (Esc)">
+            <img src="/ui/icon_close.png" alt="" />
+        </button>
+    );
+}
+
 function App()
 {
     const [phase, setPhase] = useState<Phase>('intro');
@@ -87,6 +97,13 @@ function App()
         if (nearMissDue(mission)) startNearMiss(); // "two more hazards" trigger
     };
 
+    // Close the decision dialog without choosing: the hazard stays open to inspect again
+    const stepAway = () => {
+        setActive(null);
+        setOutcome(null);
+        EventBus.emit('mission:resume');
+    };
+
     const resumeAfterNearMiss = () => {
         setPhase('playing');
         EventBus.emit('mission:resume');
@@ -126,6 +143,13 @@ function App()
         : !active && phase === 'confirm-exit' ? exitOptions.map((o) => o.action)
         : [];
 
+    // What the close button and Escape do in the open panel (null: panel has no close)
+    const closeAction: (() => void) | null =
+        active ? (outcome ? done : stepAway)
+        : phase === 'near-miss' ? resumeAfterNearMiss
+        : phase === 'confirm-exit' ? keepLooking
+        : null;
+
     // A new panel starts with nothing highlighted, so a stray Enter cannot pick an answer
     useEffect(() => { setSelected(-1); }, [active, outcome, phase]);
 
@@ -145,6 +169,12 @@ function App()
             }
             if (e.repeat) return; // a held key must not trigger actions repeatedly
 
+            if (key === 'escape' && closeAction) {
+                e.preventDefault();
+                closeAction();
+                return;
+            }
+
             // A/B/C or 1/2/3 pick directly
             const letter = 'abcdefgh'.indexOf(key);
             const index = letter >= 0 ? letter : '12345678'.indexOf(key);
@@ -153,7 +183,6 @@ function App()
             if (n > 0) {
                 if (key === 'enter' && selected >= 0 && selected < n) options[selected]();
                 else if (index >= 0 && index < n) options[index]();
-                else if (key === 'escape' && phase === 'confirm-exit') keepLooking();
                 else handled = false;
             } else if (key !== 'enter') {
                 handled = false;
@@ -198,7 +227,7 @@ function App()
 
                 {phase === 'intro' && (
                     <div className="dialog" role="dialog" aria-label="Mission briefing">
-                        <h2>Mission 1: Factory floor</h2>
+                        <h2 className="with-icon"><img src="/ui/icon_safety.png" alt="" /> Mission 1: Factory floor</h2>
                         <p>
                             Your shift is starting. There are {HAZARDS.length} hazards hidden on this
                             factory floor. Find each one, inspect it and make the safe call.
@@ -220,7 +249,8 @@ function App()
 
                 {/* Decision dialog (wireframe screen 2): title, situation, A/B/C, feedback line, Continue */}
                 {active && (
-                    <div className="dialog decision" role="dialog" aria-label={active.title}>
+                    <div className="dialog decision has-close" role="dialog" aria-label={active.title}>
+                        <CloseButton onClick={outcome ? done : stepAway} />
                         <h2 className="title-bar">{active.title}</h2>
                         <p className="situation">{active.description}</p>
                         <div className="choices">
@@ -266,7 +296,8 @@ function App()
 
                 {/* Consequence chain: message after the near-miss scene */}
                 {phase === 'near-miss' && (
-                    <div className="dialog near-miss" role="dialog" aria-label="Near-miss">
+                    <div className="dialog near-miss has-close" role="dialog" aria-label="Near-miss">
+                        <CloseButton onClick={resumeAfterNearMiss} />
                         <h2 className="title-bar warning"><img src="/ui/icon_warning.png" alt="" /> Near-miss</h2>
                         <p>{NEAR_MISS_MESSAGE}</p>
                         {summary.chainLink && (
@@ -283,7 +314,8 @@ function App()
                 )}
 
                 {phase === 'confirm-exit' && (notFound > 0 || retryOpen > 0) && (
-                    <div className="dialog" role="dialog" aria-label="Leave the factory floor?">
+                    <div className="dialog has-close" role="dialog" aria-label="Leave the factory floor?">
+                        <CloseButton onClick={keepLooking} />
                         <h2>Leave the factory floor?</h2>
                         {notFound > 0 && <p>You have not found {notFound} of the {HAZARDS.length} hazards yet.</p>}
                         {retryOpen > 0 && <p>{retryOpen} unsafe {retryOpen === 1 ? 'hazard is' : 'hazards are'} still open for a retry.</p>}
@@ -332,7 +364,7 @@ function App()
                             </p>
                         )}
                         <div className="coach">
-                            <h3>Coach debrief</h3>
+                            <h3 className="with-icon"><img src="/ui/icon_safety.png" alt="" /> Coach debrief</h3>
                             {coach.messages.map((m) => <p key={m}>{m}</p>)}
                             <p className="question"><strong>Reflect:</strong> {coach.question}</p>
                         </div>
