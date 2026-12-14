@@ -25,3 +25,4 @@ Structure:
 - src/game/scenes/Factory.ts tilemap, player, hazards, near-miss scene, EventBus events
 - src/App.tsx                HUD, decision dialog, near-miss, exit and results screens
 - public/ui/                 UI icons from Afreen's art pack (safecall_art_pack/)
+- public/assets/             player, hazard and tile art from the art pack, loaded by the Factory scene

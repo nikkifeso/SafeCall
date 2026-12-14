@@ -3,7 +3,10 @@ import { EventBus } from '../EventBus';
 import { HAZARDS } from '../data/hazards';
 import { CHAIN_HAZARD, CHAIN_RADIUS_TILES } from '../rules';
 
-const TILE = 32;
+// 64px tiles = the art pack's native size, so the canvas renders sharp instead of being upscaled.
+// The pixel values below were tuned at 32px tiles; PX scales them.
+const TILE = 64;
+const PX = TILE / 32;
 const FLOOR = 0, WALL = 1, MACHINE = 2, EXIT = 3, WALKWAY = 4, START = 5;
 
 // '#' wall, 'M' machine, '.' floor, 'w' marked walkway, 'S' start, 'E' mission exit
@@ -26,7 +29,7 @@ const MAP = [
 ];
 
 // Only a thin strip of the outer wall is shown; the rest is cropped by the camera
-const WALL_VISIBLE = 8;
+const WALL_VISIBLE = 8 * PX;
 const CROP = TILE - WALL_VISIBLE;
 export const VIEW_WIDTH = MAP[0].length * TILE - 2 * CROP;
 export const VIEW_HEIGHT = MAP.length * TILE - 2 * CROP;
@@ -49,6 +52,29 @@ export class Factory extends Phaser.Scene
 
     constructor () { super('Factory'); }
 
+    // Art pack PNGs (public/assets, copied from safecall_art_pack/assets).
+    // Keys match the code-drawn fallbacks in makeTextures(), which are skipped once these load.
+    preload ()
+    {
+        this.load.setPath('/assets');
+        this.load.image('player', 'characters/player.png');
+
+        const hazardFiles: Record<string, string> = {
+            storage: 'unsafe_storage',
+            guard: 'missing_guard',
+            spill: 'spill',
+            cable: 'damaged_cable',
+            'blocked-exit': 'blocked_exit',
+        };
+        for (const [id, file] of Object.entries(hazardFiles)) {
+            this.load.image(`hazard-${id}`, `hazards/hazard_${file}.png`);
+        }
+
+        for (const t of ['floor', 'walkway', 'wall', 'caution']) {
+            this.load.image(`tile-${t}`, `tiles/tile_${t}.png`);
+        }
+    }
+
     create ()
     {
         // Fields survive scene.restart(), so reset them for a fresh mission
@@ -62,6 +88,7 @@ export class Factory extends Phaser.Scene
 
         this.makeTextures();
 
+
         // Tilemap from a plain array: no Tiled file needed for the spike
         const data = MAP.map((row) => row.split('').map((ch) => CODE[ch]));
         const map = this.make.tilemap({ data, tileWidth: TILE, tileHeight: TILE });
@@ -73,24 +100,24 @@ export class Factory extends Phaser.Scene
         this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
 
         // Yellow edge lines wherever the walkway meets ordinary floor
-        const lines = this.add.graphics().lineStyle(2, 0xf2c230, 1).setDepth(1);
+        const lines = this.add.graphics().lineStyle(2 * PX, 0xf2c230, 1).setDepth(1);
         const isPath = (x: number, y: number) => [WALKWAY, START, EXIT].includes(map.getTileAt(x, y)?.index ?? -1);
         map.forEachTile((t) => {
             if (t.index !== WALKWAY) return;
             const { pixelX: x, pixelY: y } = t;
-            if (!isPath(t.x, t.y - 1)) lines.lineBetween(x, y + 1, x + TILE, y + 1);
-            if (!isPath(t.x, t.y + 1)) lines.lineBetween(x, y + TILE - 1, x + TILE, y + TILE - 1);
-            if (!isPath(t.x - 1, t.y)) lines.lineBetween(x + 1, y, x + 1, y + TILE);
-            if (!isPath(t.x + 1, t.y)) lines.lineBetween(x + TILE - 1, y, x + TILE - 1, y + TILE);
+            if (!isPath(t.x, t.y - 1)) lines.lineBetween(x, y + PX, x + TILE, y + PX);
+            if (!isPath(t.x, t.y + 1)) lines.lineBetween(x, y + TILE - PX, x + TILE, y + TILE - PX);
+            if (!isPath(t.x - 1, t.y)) lines.lineBetween(x + PX, y, x + PX, y + TILE);
+            if (!isPath(t.x + 1, t.y)) lines.lineBetween(x + TILE - PX, y, x + TILE - PX, y + TILE);
         });
 
         // Label the mission exit so it is not confused with the emergency-exit hazard
         map.forEachTile((t) => {
             if (t.index !== EXIT) return;
             // Right-aligned to the tile so the label stays inside the view next to the right wall
-            this.add.text(t.getRight(), t.pixelY - 2, 'MISSION EXIT', {
-                fontFamily: 'Arial', fontSize: '11px', fontStyle: 'bold', color: '#ffffff',
-                backgroundColor: '#2e9e5bcc', padding: { x: 4, y: 2 },
+            this.add.text(t.getRight(), t.pixelY - 2 * PX, 'MISSION EXIT', {
+                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                backgroundColor: '#2e9e5bcc', padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(1, 1).setDepth(5);
         });
 
@@ -98,25 +125,29 @@ export class Factory extends Phaser.Scene
         HAZARDS.forEach((h) => {
             const x = (h.col + 0.5) * TILE;
             const y = (h.row + 0.5) * TILE;
-            this.add.image(x, y, `hazard-${h.id}`);
+            this.add.image(x, y, `hazard-${h.id}`).setDisplaySize(36 * PX, 36 * PX);
             // Hazards against the top wall get their marker below, so the crop does not hide it
             const dir = h.row <= 1 ? 1 : -1;
-            const marker = this.add.image(x, y + dir * 26, 'marker');
-            this.tweens.add({ targets: marker, y: y + dir * 32, duration: 500, yoyo: true, repeat: -1 });
+            const marker = this.add.image(x, y + dir * 26 * PX, 'marker');
+            this.tweens.add({ targets: marker, y: y + dir * 32 * PX, duration: 500, yoyo: true, repeat: -1 });
             this.markers.set(h.id, marker);
         });
 
         // Player spawns on the start tile
         const start = map.findByIndex(START)!;
         this.player = this.physics.add.sprite(start.getCenterX(), start.getCenterY(), 'player');
+        this.player.setDisplaySize(28 * PX, 28 * PX);
+        // Body in texture pixels (128x128, scaled with the sprite): a small box at the feet
+        // (~15x11 px at 32px tiles), so the player fits the 1-tile-wide walkways
+        this.player.body!.setSize(70, 50).setOffset(29, 74);
         this.player.setCollideWorldBounds(true);
         this.physics.add.collider(this.player, layer);
 
         this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT') as Record<string, Phaser.Input.Keyboard.Key>;
 
         this.prompt = this.add.text(0, 0, 'Press E to inspect', {
-            fontFamily: 'Arial', fontSize: '14px', color: '#ffffff', backgroundColor: '#40515A',
-            padding: { x: 6, y: 3 },
+            fontFamily: 'Arial', fontSize: `${14 * PX}px`, color: '#ffffff', backgroundColor: '#40515A',
+            padding: { x: 6 * PX, y: 3 * PX },
         }).setOrigin(0.5, 1).setDepth(10).setVisible(false);
 
         this.input.keyboard!.on('keydown-E', this.tryInspect, this);
@@ -147,7 +178,7 @@ export class Factory extends Phaser.Scene
         const body = this.player.body as Phaser.Physics.Arcade.Body;
         if (this.locked) { body.setVelocity(0, 0); return; }
 
-        const speed = 140;
+        const speed = 140 * PX;
         const k = this.keys;
         const vx = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
         const vy = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
@@ -159,10 +190,10 @@ export class Factory extends Phaser.Scene
         for (const h of HAZARDS) {
             if (this.closed.has(h.id)) continue;
             const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, (h.col + 0.5) * TILE, (h.row + 0.5) * TILE);
-            if (d < 44) { this.nearHazard = h.id; break; }
+            if (d < 44 * PX) { this.nearHazard = h.id; break; }
         }
         this.prompt.setVisible(this.nearHazard !== null);
-        this.prompt.setPosition(this.player.x, this.player.y - 22);
+        this.prompt.setPosition(this.player.x, this.player.y - 22 * PX);
 
         // Mission exit: fire once when the player steps onto the tile
         const onExitNow = this.map.getTileAtWorldXY(this.player.x, this.player.y)?.index === EXIT;
@@ -214,17 +245,18 @@ export class Factory extends Phaser.Scene
         const spill = HAZARDS.find((h) => h.id === CHAIN_HAZARD)!;
         const sx = (spill.col + 0.5) * TILE;
         const sy = (spill.row + 0.5) * TILE;
-        const worker = this.add.image(sx + 4 * TILE, sy, 'worker').setDepth(6);
+        // No second character in the art pack: reuse the player art, tinted
+        const worker = this.add.image(sx + 4 * TILE, sy, 'player').setDisplaySize(28 * PX, 28 * PX).setTint(0xffc9a0).setDepth(6);
 
         this.tweens.chain({
             targets: worker,
             tweens: [
-                { x: sx + 6, duration: 1400, ease: 'Linear' },                  // walks up to the spill
-                { angle: -70, x: sx - 4, duration: 180, ease: 'Quad.easeOut',  // slips
+                { x: sx + 6 * PX, duration: 1400, ease: 'Linear' },                  // walks up to the spill
+                { angle: -70, x: sx - 4 * PX, duration: 180, ease: 'Quad.easeOut',  // slips
                   onStart: () => {
                       this.cameras.main.shake(220, 0.006);
-                      const shout = this.add.text(sx, sy - 30, 'Whoa!', {
-                          fontFamily: 'Arial', fontSize: '14px', fontStyle: 'bold', color: '#E50046',
+                      const shout = this.add.text(sx, sy - 30 * PX, 'Whoa!', {
+                          fontFamily: 'Arial', fontSize: `${14 * PX}px`, fontStyle: 'bold', color: '#E50046',
                           backgroundColor: '#ffffffdd', padding: { x: 5, y: 2 },
                       }).setOrigin(0.5, 1).setDepth(11);
                       this.tweens.add({ targets: shout, alpha: 0, delay: 1200, duration: 400, onComplete: () => shout.destroy() });
@@ -255,27 +287,34 @@ export class Factory extends Phaser.Scene
         this.locked = false;
     }
 
-    // All art is drawn in code, so the spike needs no asset files
+    // Tileset strip composed from the art pack tiles, plus small textures the pack does not include.
+    // Player and hazard PNGs come from preload(); the code-drawn versions below are only fallbacks
+    // (canvas() skips any key that already exists).
     private makeTextures ()
     {
         const canvas = (key: string, w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) => {
-            if (this.textures.exists(key)) return; // already drawn before a restart
-            const t = this.textures.createCanvas(key, w, h)!;
-            draw(t.getContext());
+            if (this.textures.exists(key)) return; // loaded from the art pack, or drawn before a restart
+            const t = this.textures.createCanvas(key, w * PX, h * PX)!;
+            const ctx = t.getContext();
+            ctx.scale(PX, PX); // draw code below in 32px-tile units
+            draw(ctx);
             t.refresh();
         };
 
-        canvas('tiles', TILE * 6, TILE, (c) => {
-            c.fillStyle = '#d9d4c7'; c.fillRect(0, 0, TILE, TILE);                      // floor
-            c.strokeStyle = '#c4bfb1'; c.strokeRect(0.5, 0.5, TILE - 1, TILE - 1);
-            c.fillStyle = '#3b4252'; c.fillRect(TILE, 0, TILE, TILE);                    // wall
-            c.fillStyle = '#5a6578'; c.fillRect(TILE * 2, 0, TILE, TILE);                // machine
-            c.fillStyle = '#e0a526'; c.fillRect(TILE * 2 + 4, 4, TILE - 8, 6);
-            c.fillStyle = '#2e9e5b'; c.fillRect(TILE * 3, 0, TILE, TILE);                // exit
-            c.fillStyle = '#a9b4ba'; c.fillRect(TILE * 4, 0, TILE, TILE);                // walkway
-            c.fillStyle = '#2f6fdb'; c.fillRect(TILE * 5, 0, TILE, TILE);                // start
-            c.fillStyle = '#fff'; c.font = 'bold 8px Arial'; c.textAlign = 'center';
-            c.fillText('START', TILE * 5.5, TILE / 2 + 3);
+        // Slot order = tile indices: floor, wall, machine, exit, walkway, start (64px art at native size)
+        const T = 32; // canvas() draws in 32px units and scales by PX
+        canvas('tiles', T * 6, T, (c) => {
+            const slot = (i: number, key: string) =>
+                c.drawImage(this.textures.get(key).getSourceImage() as HTMLImageElement, T * i, 0, T, T);
+            slot(0, 'tile-floor');
+            slot(1, 'tile-wall');
+            slot(2, 'tile-wall');                                                    // machine: wall + yellow stripe
+            c.fillStyle = '#F5B900'; c.fillRect(T * 2 + 4, 4, T - 8, 6);
+            c.fillStyle = '#299B63'; c.fillRect(T * 3, 0, T, T);            // exit
+            slot(4, 'tile-walkway');
+            slot(5, 'tile-caution');                                                 // start
+            c.fillStyle = '#29363D'; c.font = 'bold 8px Arial'; c.textAlign = 'center';
+            c.fillText('START', T * 5.5, T / 2 + 3);
         });
         canvas('player', 24, 24, (c) => {
             c.fillStyle = '#2f6fdb'; c.beginPath(); c.arc(12, 12, 10, 0, Math.PI * 2); c.fill();
@@ -315,10 +354,6 @@ export class Factory extends Phaser.Scene
             c.fillStyle = '#b8894f';
             for (const y of [14, 20, 26]) c.fillRect(2, y, 28, 4);
             c.fillStyle = '#8a5a2b'; c.fillRect(2, 14, 3, 16); c.fillRect(14, 14, 3, 16); c.fillRect(27, 14, 3, 16);
-        });
-        canvas('worker', 24, 24, (c) => {
-            c.fillStyle = '#f07c1f'; c.beginPath(); c.arc(12, 12, 10, 0, Math.PI * 2); c.fill();
-            c.fillStyle = '#ffffff'; c.beginPath(); c.arc(12, 9, 7, Math.PI, 0); c.fill();
         });
         canvas('marker', 20, 24, (c) => {
             c.fillStyle = '#ffcc00'; c.beginPath(); c.moveTo(10, 2); c.lineTo(19, 22); c.lineTo(1, 22); c.closePath(); c.fill();

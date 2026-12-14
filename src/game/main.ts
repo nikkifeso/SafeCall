@@ -7,7 +7,7 @@ const config: Phaser.Types.Core.GameConfig = {
     height: VIEW_HEIGHT,
     parent: 'game-container',
     backgroundColor: '#1b1f27',
-    pixelArt: true,
+    antialias: true,   // smooth illustrated art, not pixel art
     physics: { default: 'arcade', arcade: { debug: false } },
     scale: { mode: Scale.FIT, autoCenter: Scale.CENTER_BOTH },
     scene: [Factory],
