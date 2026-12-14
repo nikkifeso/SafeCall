@@ -22,7 +22,17 @@ Structure:
 - src/game/data/hazards.ts   scenario content: Shivani's texts and sources
 - src/game/rules.ts          hazard states, scoring, XP and the consequence chain; no Phaser or React
 - src/game/coach.ts          rule-based coach debrief and reflection question
+- src/game/progress.ts       saved progress in localStorage: mission in progress and best results
 - src/game/scenes/Factory.ts tilemap, player, hazards, near-miss scene, EventBus events
 - src/App.tsx                HUD, decision dialog, near-miss, exit and results screens
 - public/ui/                 UI icons from Afreen's art pack (safecall_art_pack/)
 - public/assets/             player, hazard and tile art from the art pack, loaded by the Factory scene
+
+Still to do:
+- Tests: no test setup yet. Unit tests for rules.ts (scoring, XP, consequence chain), coach.ts and
+  progress.ts (rejecting broken or outdated saves, best-result updates).
+- More consequence chains: only the spill has one; the damaged cable or blocked exit could follow.
+- Inspect prompt: the "Press E to inspect" pill covers the hazard when approached from below.
+- HUD on the briefing: with a saved mission it shows 0 / 150 until Continue is pressed.
+- Near-miss worker: reuses the tinted player sprite; needs its own art (worker.png from the art pack).
+- High-DPI screens: the game can look slightly soft on Retina displays (render at device pixel ratio).

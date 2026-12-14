@@ -188,7 +188,21 @@ h3.with-icon img { width: 24px; height: 24px; }
 .learn.retry { display: flex; align-items: center; gap: 8px; }
 .learn.retry img { width: 24px; height: 24px; }
 
-.actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* Saved progress */
+.best { padding: 6px 10px; background: #fff; border-left: 4px solid var(--yellow); border-radius: 4px; font-size: 15px; }
+.badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 0 6px;
+    background: var(--green);
+    color: #fff;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    vertical-align: middle;
+}
 .actions.center { justify-content: center; }
 .keys { margin: 8px 0 0 !important; font-size: 13px; color: #7a8790; }
 .keys.center { text-align: center; }
