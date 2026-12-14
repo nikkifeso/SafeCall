@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import { EventBus } from '../EventBus';
 import { HAZARDS } from '../data/hazards';
 import { CHAIN_HAZARD, CHAIN_RADIUS_TILES } from '../rules';
+import { GAME_FONT } from '../fonts';
 
 // 64px tiles = the art pack's native size, so the canvas renders sharp instead of being upscaled.
 // The pixel values below were tuned at 32px tiles; PX scales them.
@@ -116,7 +117,7 @@ export class Factory extends Phaser.Scene
             if (t.index !== EXIT) return;
             // Right-aligned to the tile so the label stays inside the view next to the right wall
             this.add.text(t.getRight(), t.pixelY - 2 * PX, 'MISSION EXIT', {
-                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600', color: '#ffffff',
                 backgroundColor: '#2e9e5bcc', padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(1, 1).setDepth(5);
         });
@@ -126,7 +127,7 @@ export class Factory extends Phaser.Scene
         map.forEachTile((t) => {
             if (t.index !== START) return;
             this.add.text(t.pixelX, t.pixelY - 2 * PX, 'START', {
-                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600', color: '#ffffff',
                 backgroundColor: '#29363Dcc', padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(0, 1).setDepth(5);
         });
@@ -156,7 +157,7 @@ export class Factory extends Phaser.Scene
         this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT') as Record<string, Phaser.Input.Keyboard.Key>;
 
         this.prompt = this.add.text(0, 0, 'Press E to inspect', {
-            fontFamily: 'Arial', fontSize: `${14 * PX}px`, color: '#ffffff', backgroundColor: '#40515A',
+            fontFamily: GAME_FONT, fontSize: `${16 * PX}px`, fontStyle: '500', color: '#ffffff', backgroundColor: '#40515A',
             padding: { x: 6 * PX, y: 3 * PX },
         }).setOrigin(0.5, 1).setDepth(10).setVisible(false);
 
@@ -266,7 +267,7 @@ export class Factory extends Phaser.Scene
                   onStart: () => {
                       this.cameras.main.shake(220, 0.006);
                       const shout = this.add.text(sx, sy - 30 * PX, 'Whoa!', {
-                          fontFamily: 'Arial', fontSize: `${14 * PX}px`, fontStyle: 'bold', color: '#E50046',
+                          fontFamily: GAME_FONT, fontSize: `${16 * PX}px`, fontStyle: '600', color: '#E50046',
                           backgroundColor: '#ffffffdd', padding: { x: 5, y: 2 },
                       }).setOrigin(0.5, 1).setDepth(11);
                       this.tweens.add({ targets: shout, alpha: 0, delay: 1200, duration: 400, onComplete: () => shout.destroy() });
@@ -280,6 +281,7 @@ export class Factory extends Phaser.Scene
     }
 
     private restart () { this.scene.restart(); }
+
 
     // canRetry: the choice was unsafe and the one retry is still available
     private onDecided (hazardId: string, safe: boolean, canRetry: boolean)
