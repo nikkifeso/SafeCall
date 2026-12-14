@@ -121,6 +121,16 @@ export class Factory extends Phaser.Scene
             }).setOrigin(1, 1).setDepth(5);
         });
 
+        // Start label above the tile: on the tile itself the stripes and the spawned player hide it.
+        // Left-aligned so it stays inside the view next to the left wall.
+        map.forEachTile((t) => {
+            if (t.index !== START) return;
+            this.add.text(t.pixelX, t.pixelY - 2 * PX, 'START', {
+                fontFamily: 'Arial', fontSize: `${11 * PX}px`, fontStyle: 'bold', color: '#ffffff',
+                backgroundColor: '#29363Dcc', padding: { x: 4 * PX, y: 2 * PX },
+            }).setOrigin(0, 1).setDepth(5);
+        });
+
         // Hazards: sprite + bobbing "!" marker for each entry in the data file
         HAZARDS.forEach((h) => {
             const x = (h.col + 0.5) * TILE;
@@ -313,8 +323,6 @@ export class Factory extends Phaser.Scene
             c.fillStyle = '#299B63'; c.fillRect(T * 3, 0, T, T);            // exit
             slot(4, 'tile-walkway');
             slot(5, 'tile-caution');                                                 // start
-            c.fillStyle = '#29363D'; c.font = 'bold 8px Arial'; c.textAlign = 'center';
-            c.fillText('START', T * 5.5, T / 2 + 3);
         });
         canvas('player', 24, 24, (c) => {
             c.fillStyle = '#2f6fdb'; c.beginPath(); c.arc(12, 12, 10, 0, Math.PI * 2); c.fill();
