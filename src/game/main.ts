@@ -6,7 +6,7 @@ const config: Phaser.Types.Core.GameConfig = {
     width: VIEW_WIDTH,   // map width minus the cropped wall edges
     height: VIEW_HEIGHT,
     parent: 'game-container',
-    backgroundColor: '#1b1f27',
+    transparent: true,   // the page's themed background shows around the map
     antialias: true,   // smooth illustrated art, not pixel art
     physics: { default: 'arcade', arcade: { debug: false } },
     scale: { mode: Scale.FIT, autoCenter: Scale.CENTER_BOTH },

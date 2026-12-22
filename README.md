@@ -25,6 +25,8 @@ Structure:
 - src/game/progress.ts       saved progress in localStorage: mission in progress and best results
 - src/game/scenes/Factory.ts tilemap, player, hazards, near-miss scene, EventBus events
 - src/App.tsx                HUD, decision dialog, near-miss, exit and results screens
+- src/theme.ts               UI themes (Night shift arcade, Daylight, Hi-vis industrial, Synthwave); colours in src/styles/globals.css
+- src/game/art.ts            hazard and player art paths, shared by the scene and the UI
 - public/ui/                 UI icons from Afreen's art pack (safecall_art_pack/)
 - public/assets/             player, hazard and tile art from the art pack, loaded by the Factory scene
 

@@ -4,6 +4,8 @@ import { HAZARDS } from '../data/hazards';
 import { CHAIN_HAZARD, CHAIN_RADIUS_TILES, canInspect, type MissionState } from '../rules';
 import type { Point } from '../progress';
 import { GAME_FONT } from '../fonts';
+import { HAZARD_FILES } from '../art';
+import { currentTheme, getTheme, type Theme } from '../../theme';
 
 // 64px tiles = the art pack's native size, so the canvas renders sharp instead of being upscaled.
 // The pixel values below were tuned at 32px tiles; PX scales them.
@@ -44,6 +46,10 @@ export class Factory extends Phaser.Scene
     private keys!: Record<string, Phaser.Input.Keyboard.Key>;
     private prompt!: Phaser.GameObjects.Container;
     private map!: Phaser.Tilemaps.Tilemap;
+    private layer!: Phaser.Tilemaps.TilemapLayer;
+    private edgeLines!: Phaser.GameObjects.Graphics;   // walkway edges, redrawn in the theme accent
+    private startLabel!: Phaser.GameObjects.Text;
+    private theme: Theme = currentTheme();
     private locked = true;                // frozen until the intro is dismissed
     private closed = new Set<string>();   // no further inspection possible
     private markers = new Map<string, Phaser.GameObjects.Image>();
@@ -62,14 +68,7 @@ export class Factory extends Phaser.Scene
         this.load.setPath('/assets');
         this.load.image('player', 'characters/player.png');
 
-        const hazardFiles: Record<string, string> = {
-            storage: 'unsafe_storage',
-            guard: 'missing_guard',
-            spill: 'spill',
-            cable: 'damaged_cable',
-            'blocked-exit': 'blocked_exit',
-        };
-        for (const [id, file] of Object.entries(hazardFiles)) {
+        for (const [id, file] of Object.entries(HAZARD_FILES)) {
             this.load.image(`hazard-${id}`, `hazards/hazard_${file}.png`);
         }
 
@@ -88,6 +87,7 @@ export class Factory extends Phaser.Scene
         this.onExit = false;
         this.chainArmed = false;
         this.nearSpill = false;
+        this.theme = currentTheme();
 
         this.makeTextures();
 
@@ -96,23 +96,15 @@ export class Factory extends Phaser.Scene
         const data = MAP.map((row) => row.split('').map((ch) => CODE[ch]));
         const map = this.make.tilemap({ data, tileWidth: TILE, tileHeight: TILE });
         const tileset = map.addTilesetImage('tiles', 'tiles', TILE, TILE, 0, 0)!;
-        const layer = map.createLayer(0, tileset, 0, 0)!;
+        const layer = map.createLayer(0, tileset, 0, 0) as Phaser.Tilemaps.TilemapLayer; // not the GPU layer: it has setTint
         layer.setCollision([WALL, MACHINE]);
         this.map = map;
+        this.layer = layer;
         this.cameras.main.setScroll(CROP, CROP);
         this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
 
-        // Yellow edge lines wherever the walkway meets ordinary floor
-        const lines = this.add.graphics().lineStyle(2 * PX, 0xf2c230, 1).setDepth(1);
-        const isPath = (x: number, y: number) => [WALKWAY, START, EXIT].includes(map.getTileAt(x, y)?.index ?? -1);
-        map.forEachTile((t) => {
-            if (t.index !== WALKWAY) return;
-            const { pixelX: x, pixelY: y } = t;
-            if (!isPath(t.x, t.y - 1)) lines.lineBetween(x, y + PX, x + TILE, y + PX);
-            if (!isPath(t.x, t.y + 1)) lines.lineBetween(x, y + TILE - PX, x + TILE, y + TILE - PX);
-            if (!isPath(t.x - 1, t.y)) lines.lineBetween(x + PX, y, x + PX, y + TILE);
-            if (!isPath(t.x + 1, t.y)) lines.lineBetween(x + TILE - PX, y, x + TILE - PX, y + TILE);
-        });
+        // Edge lines wherever the walkway meets ordinary floor (drawn in applyTheme)
+        this.edgeLines = this.add.graphics().setDepth(1);
 
         // Label the mission exit so it is not confused with the emergency-exit hazard
         map.forEachTile((t) => {
@@ -128,9 +120,9 @@ export class Factory extends Phaser.Scene
         // Left-aligned so it stays inside the view next to the left wall.
         map.forEachTile((t) => {
             if (t.index !== START) return;
-            this.add.text(t.pixelX, t.pixelY - 2 * PX, 'START', {
-                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600', color: '#ffffff',
-                backgroundColor: '#29363Dcc', padding: { x: 4 * PX, y: 2 * PX },
+            this.startLabel = this.add.text(t.pixelX, t.pixelY - 2 * PX, 'START', {
+                fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '600',
+                padding: { x: 4 * PX, y: 2 * PX },
             }).setOrigin(0, 1).setDepth(5);
         });
 
@@ -143,6 +135,7 @@ export class Factory extends Phaser.Scene
             const dir = h.row <= 1 ? 1 : -1;
             const marker = this.add.image(x, y + dir * 26 * PX, 'marker');
             this.tweens.add({ targets: marker, y: y + dir * 32 * PX, duration: 500, yoyo: true, repeat: -1 });
+            marker.setData('state', 'open'); // open (theme accent), retry (orange) or closed (check)
             this.markers.set(h.id, marker);
         });
 
@@ -156,9 +149,11 @@ export class Factory extends Phaser.Scene
         this.player.setCollideWorldBounds(true);
         this.physics.add.collider(this.player, layer);
 
-        this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT') as Record<string, Phaser.Input.Keyboard.Key>;
+        // No key capture: capturing would block typing W, A, S, D in the landing page's name field
+        this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false) as Record<string, Phaser.Input.Keyboard.Key>;
 
         this.prompt = this.makeInspectPrompt();
+        this.applyTheme(this.theme);
 
         this.input.keyboard!.on('keydown-E', this.tryInspect, this);
 
@@ -171,7 +166,9 @@ export class Factory extends Phaser.Scene
         EventBus.on('chain:play', this.playNearMiss, this);
         EventBus.on('mission:restore', this.restore, this);            // continue a saved mission
         EventBus.on('player:get-position', this.reportPosition, this); // React saves progress
+        EventBus.on('theme:changed', this.onThemeChanged, this);
         this.events.once('shutdown', () => {
+            EventBus.off('theme:changed', this.onThemeChanged, this);
             EventBus.off('chain:state', this.onChainState, this);
             EventBus.off('chain:play', this.playNearMiss, this);
             EventBus.off('mission:restore', this.restore, this);
@@ -285,24 +282,65 @@ export class Factory extends Phaser.Scene
 
     private restart () { this.scene.restart(); }
 
-    // "Press E to inspect" pill (art pack screen guidance): slate pill with the inspect icon.
-    // The icon is slate itself, so it sits on a light circle. Origin is the pill's bottom centre.
+    // Inspect prompt: a pill in the theme's colours with an accent "E" keycap and an accent border.
+    // Origin is the pill's bottom centre.
     private makeInspectPrompt (): Phaser.GameObjects.Container
     {
-        const h = 26 * PX, pad = 4 * PX, r = h / 2 - pad;
-        const text = this.add.text(0, 0, 'Press E to inspect', {
-            fontFamily: GAME_FONT, fontSize: `${16 * PX}px`, fontStyle: '500', color: '#ffffff',
+        const g = this.theme.game;
+        const h = 24 * PX, pad = 3 * PX, key = h - 2 * pad;
+        const text = this.add.text(0, 0, 'Inspect', {
+            fontFamily: GAME_FONT, fontSize: `${14 * PX}px`, fontStyle: '600', color: g.pillText,
         }).setOrigin(0, 0.5);
-        const w = pad + 2 * r + 5 * PX + text.width + 10 * PX;
+        const w = pad + key + 6 * PX + text.width + 12 * PX;
         const left = -w / 2, mid = -h / 2;
 
         const bg = this.add.graphics()
-            .fillStyle(0x40515a, 1).fillRoundedRect(left, -h, w, h, h / 2)
-            .fillStyle(0xf3f0e8, 1).fillCircle(left + pad + r, mid, r);
-        const icon = this.add.image(left + pad + r, mid, 'icon-inspect').setDisplaySize(1.5 * r, 1.5 * r);
-        text.setPosition(left + pad + 2 * r + 5 * PX, mid);
+            .fillStyle(g.pill, 0.95).fillRoundedRect(left, -h, w, h, h / 2)
+            .lineStyle(PX, g.accent, 1).strokeRoundedRect(left, -h, w, h, h / 2)
+            .fillStyle(g.accent, 1).fillRoundedRect(left + pad, -h + pad, key, key, 5 * PX);
+        const keyText = this.add.text(left + pad + key / 2, mid, 'E', {
+            fontFamily: GAME_FONT, fontSize: `${13 * PX}px`, fontStyle: '700', color: g.onAccent,
+        }).setOrigin(0.5, 0.5);
+        text.setPosition(left + pad + key + 6 * PX, mid);
 
-        return this.add.container(0, 0, [bg, icon, text]).setDepth(10).setVisible(false);
+        return this.add.container(0, 0, [bg, keyText, text]).setDepth(10).setVisible(false);
+    }
+
+    private onThemeChanged (id: string) { this.applyTheme(getTheme(id)); }
+
+    // Recolour the map for a UI theme: tile tint, walkway edges, open markers, labels and prompt
+    private applyTheme (theme: Theme)
+    {
+        this.theme = theme;
+        const g = theme.game;
+        this.layer.setTint(g.floorTint);
+
+        const map = this.map;
+        // Start and mission exit keep their own colours, so they stand out on any theme
+        map.forEachTile((t) => {
+            if (t.index === START || t.index === EXIT) this.layer.setTint(0xffffff, t.x, t.y, 1, 1);
+        });
+        const isPath = (x: number, y: number) => [WALKWAY, START, EXIT].includes(map.getTileAt(x, y)?.index ?? -1);
+        const lines = this.edgeLines.clear().lineStyle(2 * PX, g.accent, 1);
+        map.forEachTile((t) => {
+            if (t.index !== WALKWAY) return;
+            const { pixelX: x, pixelY: y } = t;
+            if (!isPath(t.x, t.y - 1)) lines.lineBetween(x, y + PX, x + TILE, y + PX);
+            if (!isPath(t.x, t.y + 1)) lines.lineBetween(x, y + TILE - PX, x + TILE, y + TILE - PX);
+            if (!isPath(t.x - 1, t.y)) lines.lineBetween(x + PX, y, x + PX, y + TILE);
+            if (!isPath(t.x + 1, t.y)) lines.lineBetween(x + TILE - PX, y, x + TILE - PX, y + TILE);
+        });
+
+        for (const marker of this.markers.values()) {
+            if (marker.getData('state') === 'open') marker.setTint(g.accent);
+        }
+
+        const hex = '#' + g.pill.toString(16).padStart(6, '0');
+        this.startLabel?.setColor(g.pillText).setBackgroundColor(hex + 'dd');
+
+        const visible = this.prompt.visible;
+        this.prompt.destroy();
+        this.prompt = this.makeInspectPrompt().setVisible(visible);
     }
 
     // canRetry: the choice was unsafe and the one retry is still available
@@ -317,10 +355,11 @@ export class Factory extends Phaser.Scene
     {
         const marker = this.markers.get(hazardId);
         if (canRetry) {
-            marker?.setTint(0xff8800); // still open: orange "!"
+            marker?.setTint(0xff8800).setData('state', 'retry'); // still open: orange "!"
         } else {
             this.closed.add(hazardId);
             if (marker) {
+                marker.setData('state', 'closed');
                 this.tweens.killTweensOf(marker);
                 marker.setTexture('check').setTint(safe ? 0x33cc66 : 0xff4444);
             }
@@ -422,7 +461,8 @@ export class Factory extends Phaser.Scene
             c.fillStyle = '#8a5a2b'; c.fillRect(2, 14, 3, 16); c.fillRect(14, 14, 3, 16); c.fillRect(27, 14, 3, 16);
         });
         canvas('marker', 20, 24, (c) => {
-            c.fillStyle = '#ffcc00'; c.beginPath(); c.moveTo(10, 2); c.lineTo(19, 22); c.lineTo(1, 22); c.closePath(); c.fill();
+            // White, so the theme accent can be applied as a tint
+            c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(10, 2); c.lineTo(19, 22); c.lineTo(1, 22); c.closePath(); c.fill();
             c.fillStyle = '#000'; c.font = 'bold 14px Arial'; c.textAlign = 'center'; c.fillText('!', 10, 20);
         });
         canvas('check', 24, 24, (c) => {

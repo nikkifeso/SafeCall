@@ -3,13 +3,16 @@ import { PhaserGame } from './PhaserGame';
 import { EventBus } from './game/EventBus';
 import {
     getHazard, choose as applyChoice, createMission, summarise, canInspect, nearMissDue, recordNearMiss,
-    optionLetter, MissionState,
+    optionLetter, MissionState, POINTS, XP_BONUS,
 } from './game/rules';
 import { debrief, NEAR_MISS_MESSAGE } from './game/coach';
 import { HAZARDS, type Hazard } from './game/data/hazards';
 import {
-    loadProgress, saveMission, clearMission, recordResult, type SavedMission, type BestResults, type Point,
+    loadProgress, saveMission, clearMission, recordResult, loadName, saveName, NAME_MAX,
+    type SavedMission, type BestResults, type Point,
 } from './game/progress';
+import { hazardArt, PLAYER_ART } from './game/art';
+import { THEMES, applyTheme, loadThemeId, saveThemeId, getTheme, type ThemeId } from './theme';
 
 interface Outcome { index: number; safe: boolean; feedback: string; outcome: string; canRetry: boolean; }
 
@@ -31,15 +34,73 @@ function playerPosition (): Point | null
     return pos;
 }
 
-const STATUS_LABEL = { resolved: 'Resolved', unsafe: 'Unsafe', missed: 'Missed' } as const;
+const STATUS_LABEL = { resolved: 'Safe', unsafe: 'Unsafe', missed: 'Missed' } as const;
+const STATUS_PILL = { resolved: 'safe', unsafe: 'bad', missed: 'missed' } as const;
 
-// Close icon at the dialog's upper right (art pack: 44px hit target). Escape does the same.
-function CloseButton({ onClick }: { onClick: () => void })
+// Stars on the mission card and results screen: share of the maximum score
+const STAR_THRESHOLDS = [0.3, 0.6, 0.9];
+const starsFor = (score: number, max: number) => STAR_THRESHOLDS.filter((t) => score >= t * max).length;
+
+// Hazards in the order the player first decided on them (HUD tracker, "Hazard n of 5")
+const discoveryOrder = (m: MissionState) => [...new Set(m.decisions.map((d) => d.hazardId))];
+
+// ---- Icons: inline SVG in the text colour or the theme accent ----
+const STAR_PATH = 'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z';
+
+function Stars({ count, size = 22, big = false }: { count: number; size?: number; big?: boolean })
 {
     return (
-        <button className="close" onClick={onClick} aria-label="Close" title="Close (Esc)">
-            <img src="/ui/icon_close.png" alt="" />
-        </button>
+        <div className="stars" role="img" aria-label={`${count} of 3 stars`}>
+            {[0, 1, 2].map((i) => {
+                const s = big && i === 1 ? size * 1.3 : size;
+                return <svg key={i} className={i < count ? 'on' : ''} width={s} height={s} viewBox="0 0 24 24" aria-hidden="true"><path d={STAR_PATH} /></svg>;
+            })}
+        </div>
+    );
+}
+
+const Icon = {
+    close: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>,
+    play: <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg>,
+    retry: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></svg>,
+    safe: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--safe)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="Safe"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>,
+    unsafe: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--bad)" strokeWidth="3" strokeLinecap="round" role="img" aria-label="Unsafe"><path d="M6 6l12 12M18 6L6 18" /></svg>,
+    warning: <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.5" /></svg>,
+    helmet: <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 17h18" /><path d="M5 17a7 7 0 0 1 14 0" /><path d="M10 10V6.5a2 2 0 0 1 4 0V10" /></svg>,
+    lock: <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>,
+    star: <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d={STAR_PATH} /></svg>,
+};
+
+// Close button at a dialog's upper right (44px hit target). Escape does the same.
+function CloseButton({ onClick }: { onClick: () => void })
+{
+    return <button className="icon-btn" onClick={onClick} aria-label="Close" title="Close (Esc)">{Icon.close}</button>;
+}
+
+// Floating at the bottom right on full screens; inside the HUD during play, clear of the map
+function ThemeSwitcher({ value, onChange, inline = false }: { value: ThemeId; onChange: (id: ThemeId) => void; inline?: boolean })
+{
+    return (
+        <div className={`theme-switcher${inline ? ' inline' : ''}`} role="group" aria-label="Theme">
+            <span>Theme{inline ? '' : ': '}{!inline && <b>{getTheme(value).name}</b>}</span>
+            {THEMES.map((t) => (
+                <button key={t.id} className="swatch" aria-pressed={t.id === value} aria-label={t.name} title={t.name}
+                    style={{ background: `linear-gradient(135deg, ${t.swatch[0]} 50%, ${t.swatch[1]} 50%)` }}
+                    onClick={(e) => { onChange(t.id); e.currentTarget.blur(); }} />
+            ))}
+        </div>
+    );
+}
+
+function Keys()
+{
+    return (
+        <div className="keys">
+            <span><span className="kc">W</span><span className="kc">A</span><span className="kc">S</span><span className="kc">D</span>&nbsp;Move</span>
+            <span><span className="kc">E</span>&nbsp;Inspect</span>
+            <span><span className="kc">A</span><span className="kc">B</span><span className="kc">C</span>&nbsp;Choose</span>
+            <span><span className="kc">Enter</span>&nbsp;Confirm</span>
+        </div>
     );
 }
 
@@ -52,9 +113,21 @@ function App()
     const [mission, setMission] = useState<MissionState>(createMission);
     const [selected, setSelected] = useState(-1); // option highlighted with the arrow keys; -1 = none
 
+    // UI theme: applied before the first render so the Phaser scene starts with the right colours
+    const [themeId, setThemeId] = useState<ThemeId>(() => applyTheme(loadThemeId()).id);
+    const pickTheme = (id: ThemeId) => {
+        applyTheme(id);
+        saveThemeId(id);
+        setThemeId(id);
+        EventBus.emit('theme:changed', id);
+    };
+
     // Saved progress (localStorage): a mission to continue, and best results
     const [saved, setSaved] = useState<SavedMission | null>(() => loadProgress().current);
     const [best, setBest] = useState<BestResults | null>(() => loadProgress().best);
+    const [name, setName] = useState(loadName);
+    const changeName = (value: string) => { setName(value); saveName(value); };
+    const shownName = name.trim();
     const [newBest, setNewBest] = useState({ score: false, xp: false });
     const resultRecorded = useRef(false);
 
@@ -283,210 +356,297 @@ function App()
         return () => window.removeEventListener('keydown', onKey);
     });
 
+    // ---- Values for the screens below ----
+    const order = discoveryOrder(mission);
+    const maxXp = summary.maxScore + XP_BONUS.allFound + XP_BONUS.noUnsafeChoices;
+    const scorePct = Math.round((summary.score / summary.maxScore) * 100);
+    const slots = HAZARDS.map((_, i) => {
+        const id = order[i];
+        if (!id) return null;
+        const h = mission.hazards[id];
+        const look = h.state === 'resolved' ? 'resolved' : canInspect(mission, id) ? 'retry' : 'unsafe';
+        return { id, look, title: getHazard(id).title };
+    });
+
+    // Decision dialog: which try this is, and what a safe answer is worth
+    const triesBefore = active ? mission.hazards[active.id].attempts - (outcome ? 1 : 0) : 0;
+    const safePoints = triesBefore === 0 ? POINTS.safeFirstTry : POINTS.safeAfterRetry;
+    const hazardNumber = active ? (order.includes(active.id) ? order.indexOf(active.id) : order.length) + 1 : 0;
+
+    const fullScreen = phase === 'intro' || phase === 'results';
+    const resultStars = starsFor(summary.score, summary.maxScore);
+
     return (
         <div id="app">
-            <div className="stage">
-                {/* HUD (wireframe screen 1): score left, XP middle, hazards found right */}
+            <div className="stage grid-bg">
+                {/* HUD: score ring, hazards found, XP */}
                 <header className="hud">
-                    <div className="hud-item hud-left">
-                        <img src="/ui/icon_score.png" alt="" />
-                        <span>Score</span><strong>{summary.score} / {summary.maxScore}</strong>
+                    <div className="hud-card hud-score">
+                        <div className="ring" style={{ background: `conic-gradient(var(--accent) 0 ${scorePct}%, var(--line) ${scorePct}% 100%)` }}>
+                            <div>{Icon.star}</div>
+                        </div>
+                        <div>
+                            <div className="eyebrow">Score</div>
+                            <div className="big-num">{summary.score}<small> / {summary.maxScore}</small></div>
+                        </div>
                     </div>
-                    <div className="hud-item hud-middle">
-                        <img src="/ui/icon_xp.png" alt="" />
-                        <span>XP</span><strong>{summary.xp}</strong>
+                    <div className="hud-card tracker">
+                        <div className="eyebrow">Hazards found · {summary.hazardsFound} of {summary.hazardsTotal}</div>
+                        <div className="slots">
+                            {slots.map((s, i) => s ? (
+                                <div key={s.id} className={`slot ${s.look}`} title={s.title}>
+                                    <img src={hazardArt(s.id)} alt={s.title} />
+                                </div>
+                            ) : <div key={`empty-${i}`} className="slot" aria-label="Not found yet">?</div>)}
+                        </div>
                     </div>
-                    <div className="hud-item hud-right">
-                        <img src="/ui/icon_warning.png" alt="" />
-                        <span>Hazards</span><strong>{summary.hazardsFound} of {summary.hazardsTotal}</strong>
+                    <div className="hud-right">
+                        <div className="hud-card xp-card">
+                            <div className="eyebrow"><span>XP</span><b>{summary.xp}</b></div>
+                            <div className="bar xp"><div style={{ width: `${Math.min(100, (summary.xp / maxXp) * 100)}%` }} /></div>
+                        </div>
+                        {!fullScreen && <ThemeSwitcher value={themeId} onChange={pickTheme} inline />}
                     </div>
                 </header>
 
                 <PhaserGame />
 
+                {/* Landing page (briefing): greeting, optional name and start on the left, missions on the right */}
                 {phase === 'intro' && (
-                    <div className="dialog" role="dialog" aria-label="Mission briefing">
-                        <h2 className="with-icon"><img src="/ui/icon_safety.png" alt="" /> Mission 1: Factory floor</h2>
-                        {savedSummary ? (
-                            <p>
-                                You have a mission in progress: {savedSummary.hazardsFound} of {savedSummary.hazardsTotal} hazards
-                                found, score {savedSummary.score} / {savedSummary.maxScore}. Continue where you left off, or
-                                start over.
-                            </p>
-                        ) : (
-                            <p>
-                                Your shift is starting. There are {HAZARDS.length} hazards hidden on this
-                                factory floor. Find each one, inspect it and make the safe call.
-                            </p>
-                        )}
-                        <ul>
-                            <li>Move with WASD or the arrow keys.</li>
-                            <li>Walk up to a hazard and press E to inspect it.</li>
-                            <li>An unsafe choice can be retried once: come back to the hazard.</li>
-                            <li>When you are done, walk to the green <strong>Mission exit</strong>.</li>
-                        </ul>
-                        {best && (
-                            <p className="best">
-                                <strong>Your best:</strong> score {best.score} / {summary.maxScore} · {best.xp} XP ·{' '}
-                                {best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed
-                            </p>
-                        )}
-                        <div className="actions">
-                            {saved && (
-                                <button className="button" onClick={startOver} disabled={!sceneReady}>Start over</button>
+                    <div className="screen grid-bg" role="dialog" aria-label="Mission briefing">
+                        <header className="brand">
+                            <div className="brand-mark">{Icon.helmet}</div>
+                            <span className="brand-name">SAFE<b>CALL</b></span>
+                        </header>
+                        <div className="home">
+                        <section className="landing">
+                            <span className="tag">NEW JOINER TRAINING</span>
+                            {savedSummary ? (
+                                <>
+                                    <h1>Welcome back{shownName ? `, ${shownName}` : ''}. <span>Ready to continue?</span></h1>
+                                    <p className="lead">
+                                        Your mission is in progress: {savedSummary.hazardsFound} of {savedSummary.hazardsTotal} hazards
+                                        found, score {savedSummary.score} / {savedSummary.maxScore}.
+                                    </p>
+                                </>
+                            ) : (
+                                <>
+                                    <h1>{shownName ? <>Hi {shownName}, ready for your </> : 'Ready for your '}<span>first shift?</span></h1>
+                                    <p className="lead">
+                                        Find the {HAZARDS.length} hazards on the factory floor and make the safe call. Every choice has consequences.
+                                    </p>
+                                </>
                             )}
-                            <button className="button primary" onClick={saved ? continueMission : startMission} disabled={!sceneReady}>
-                                {!sceneReady ? 'Loading…' : saved ? 'Continue mission' : 'Start mission'}
-                            </button>
+                            <label className="name-field">
+                                <span>Your name <small>(optional)</small></span>
+                                <input type="text" value={name} maxLength={NAME_MAX} placeholder="What should we call you?"
+                                    autoComplete="given-name" spellCheck={false}
+                                    onChange={(e) => changeName(e.target.value)} />
+                            </label>
+                            <div className="row">
+                                <button className="btn primary" onClick={saved ? continueMission : startMission} disabled={!sceneReady}>
+                                    {Icon.play}{!sceneReady ? 'Loading…' : saved ? 'Continue mission' : 'Start mission'}
+                                </button>
+                                {saved && <button className="btn" onClick={startOver} disabled={!sceneReady}>Start over</button>}
+                            </div>
+                            {best && (
+                                <p className="note">Your best: {best.score} / {summary.maxScore} · {best.xp} XP · {best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed</p>
+                            )}
+                        </section>
+
+                        <section className="missions" aria-label="Missions">
+                            <article className="mission active">
+                                <div className="mission-art">
+                                    <img src={hazardArt('spill')} alt="" style={{ left: 18, bottom: 16, width: 64, height: 64 }} />
+                                    <img src={hazardArt('guard')} alt="" style={{ right: 16, top: 14, width: 56, height: 56 }} />
+                                    <img src={PLAYER_ART} alt="" style={{ left: '50%', top: 40, marginLeft: -32, width: 64, height: 64 }} />
+                                </div>
+                                <div className="mission-head"><span className="eyebrow">Mission 1</span><span className="pill safe">Basic</span></div>
+                                <h2>Factory floor</h2>
+                                <p>{HAZARDS.length} hazards to find. One safe call each.</p>
+                                <Stars count={best ? starsFor(best.score, summary.maxScore) : 0} />
+                            </article>
+                            <article className="mission locked">
+                                <div className="mission-art">{Icon.lock}</div>
+                                <div className="mission-head"><span className="eyebrow">Mission 2</span><span className="pill warm">Trickier</span></div>
+                                <h2>PPE and machines</h2>
+                                <p>Coming soon.</p>
+                            </article>
+                            <article className="mission locked">
+                                <div className="mission-art">{Icon.lock}</div>
+                                <div className="mission-head"><span className="eyebrow">Mission 3</span><span className="pill bad">Hardest</span></div>
+                                <h2>Emergency response</h2>
+                                <p>Coming soon.</p>
+                            </article>
+                        </section>
                         </div>
-                        <p className="keys">Press Enter to {saved ? 'continue' : 'start'}</p>
+                        <Keys />
                     </div>
                 )}
 
-                {/* Decision dialog (wireframe screen 2): title, situation, A/B/C, feedback line, Continue */}
+                {/* Decision dialog: hazard on the left, A/B/C on the right, then feedback */}
                 {active && (
-                    <div className="dialog decision has-close" role="dialog" aria-label={active.title}>
-                        <CloseButton onClick={outcome ? done : stepAway} />
-                        <h2 className="title-bar">{active.title}</h2>
-                        <p className="situation">{active.description}</p>
-                        <div className="choices">
-                            {active.choices.map((c, i) => {
-                                const chosen = outcome?.index === i;
-                                const cls = ['button', 'option',
-                                    !outcome && selected === i ? 'selected' : '',
-                                    chosen ? (outcome!.safe ? 'chosen-safe' : 'chosen-unsafe') : ''].join(' ');
-                                return (
-                                    <button key={c.id} className={cls} disabled={!!outcome}
-                                        onClick={() => choose(c.id)} onMouseEnter={() => !outcome && setSelected(i)}>
-                                        <span className="letter">{optionLetter(i)}</span>{c.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        {!outcome ? (
-                            <p className="keys">Use ↑ ↓ and Enter, or press A, B or C</p>
-                        ) : (
-                            <>
-                                <div className={`feedback ${outcome.safe ? 'safe' : 'unsafe'}`}>
-                                    <img src={outcome.safe ? '/ui/icon_success.png' : '/ui/icon_warning.png'} alt="" />
-                                    <div>
-                                        <strong>{outcome.safe ? 'Safe choice' : 'Unsafe choice'}</strong>
-                                        <p>{outcome.feedback} {outcome.outcome}</p>
-                                    </div>
+                    <div className="scrim">
+                        <div className="dialog decision" role="dialog" aria-label={active.title}>
+                            <aside>
+                                <span className="tag">HAZARD {hazardNumber} OF {HAZARDS.length}</span>
+                                <div className="hazard-art"><img src={hazardArt(active.id)} alt="" /></div>
+                                <h2>{active.title}</h2>
+                                <p>{active.description}</p>
+                                <div className="chips">
+                                    <span className="chip tip">+{safePoints} safe, {triesBefore === 0 ? 'first try' : 'after retry'}</span>
+                                    <span className="chip">{triesBefore === 0 ? '1 retry' : 'Last try'}</span>
                                 </div>
-                                <p className="learn"><em>Learning point:</em> {active.learningPoint}</p>
-                                {outcome.canRetry && (
-                                    <p className="learn retry">
-                                        <img src="/ui/icon_retry.png" alt="" />
-                                        This hazard is still unsafe. You can come back and try once more.
-                                    </p>
+                            </aside>
+                            <section>
+                                <div className="dialog-head">
+                                    <h2>What do you do?</h2>
+                                    <CloseButton onClick={outcome ? done : stepAway} />
+                                </div>
+                                {active.choices.map((c, i) => {
+                                    const chosen = outcome?.index === i;
+                                    const cls = ['option',
+                                        !outcome && selected === i ? 'selected' : '',
+                                        chosen ? (outcome!.safe ? 'chosen-safe' : 'chosen-unsafe') : ''].join(' ');
+                                    return (
+                                        <button key={c.id} className={cls} disabled={!!outcome}
+                                            onClick={() => choose(c.id)} onMouseEnter={() => !outcome && setSelected(i)}>
+                                            <span className="kc">{optionLetter(i)}</span>
+                                            <span>{c.label}</span>
+                                            {chosen && (outcome!.safe ? Icon.safe : Icon.unsafe)}
+                                        </button>
+                                    );
+                                })}
+                                {!outcome ? (
+                                    <div className="keys"><span><span className="kc">↑</span><span className="kc">↓</span>&nbsp;and&nbsp;<span className="kc">Enter</span></span><span>or press A, B or C</span></div>
+                                ) : (
+                                    <>
+                                        <div className={`feedback ${outcome.safe ? 'safe' : 'unsafe'}`}>
+                                            <div className="points">{outcome.safe ? `+${safePoints}` : '0'}</div>
+                                            <p><b>{outcome.safe ? 'Safe call!' : 'Unsafe choice.'}</b> {outcome.feedback} {outcome.outcome}</p>
+                                        </div>
+                                        <p className="learn"><b>Learning point:</b> {active.learningPoint}</p>
+                                        {outcome.canRetry && (
+                                            <div className="retry-note">{Icon.retry} This hazard is still unsafe. Come back and try once more.</div>
+                                        )}
+                                        <div className="actions">
+                                            <div className="keys"><span><span className="kc">Enter</span>&nbsp;Continue</span></div>
+                                            <button className="btn primary" onClick={done}>Continue</button>
+                                        </div>
+                                    </>
                                 )}
-                                <div className="actions">
-                                    <button className="button primary" onClick={done}>Continue</button>
-                                </div>
-                                <p className="keys">Press Enter to continue</p>
-                            </>
-                        )}
+                            </section>
+                        </div>
                     </div>
                 )}
 
                 {/* Consequence chain: message after the near-miss scene */}
                 {phase === 'near-miss' && (
-                    <div className="dialog near-miss has-close" role="dialog" aria-label="Near-miss">
-                        <CloseButton onClick={resumeAfterNearMiss} />
-                        <h2 className="title-bar warning"><img src="/ui/icon_warning.png" alt="" /> Near-miss</h2>
-                        <p>{NEAR_MISS_MESSAGE}</p>
-                        {summary.chainLink && (
-                            <p className="learn">
-                                This happened because of your earlier choice at the spill:
-                                <strong> Option {summary.chainLink.letter}</strong>, “{summary.chainLink.label}”
-                            </p>
-                        )}
-                        <div className="actions">
-                            <button className="button primary" onClick={resumeAfterNearMiss}>Continue</button>
+                    <div className="scrim">
+                        <div className="dialog near-miss" role="dialog" aria-label="Near-miss">
+                            <div className="dialog-head">
+                                <h2>{Icon.warning} Near-miss</h2>
+                                <CloseButton onClick={resumeAfterNearMiss} />
+                            </div>
+                            <p>{NEAR_MISS_MESSAGE}</p>
+                            {summary.chainLink && (
+                                <p className="chain">
+                                    This happened because of your earlier choice at the spill:
+                                    <strong> Option {summary.chainLink.letter}</strong>, “{summary.chainLink.label}”
+                                </p>
+                            )}
+                            <div className="actions">
+                                <div className="keys"><span><span className="kc">Enter</span>&nbsp;Continue</span></div>
+                                <button className="btn primary" onClick={resumeAfterNearMiss}>Continue</button>
+                            </div>
                         </div>
-                        <p className="keys">Press Enter to continue</p>
                     </div>
                 )}
 
                 {phase === 'confirm-exit' && (notFound > 0 || retryOpen > 0) && (
-                    <div className="dialog has-close" role="dialog" aria-label="Leave the factory floor?">
-                        <CloseButton onClick={keepLooking} />
-                        <h2>Leave the factory floor?</h2>
-                        {notFound > 0 && <p>You have not found {notFound} of the {HAZARDS.length} hazards yet.</p>}
-                        {retryOpen > 0 && <p>{retryOpen} unsafe {retryOpen === 1 ? 'hazard is' : 'hazards are'} still open for a retry.</p>}
-                        <div className="choices">
+                    <div className="scrim">
+                        <div className="dialog" role="dialog" aria-label="Leave the factory floor?">
+                            <div className="dialog-head">
+                                <h2>Leave the factory floor?</h2>
+                                <CloseButton onClick={keepLooking} />
+                            </div>
+                            {notFound > 0 && <p>You have not found <strong>{notFound} of the {HAZARDS.length}</strong> hazards yet.</p>}
+                            {retryOpen > 0 && <p><strong>{retryOpen} unsafe {retryOpen === 1 ? 'hazard is' : 'hazards are'}</strong> still open for a retry.</p>}
                             {exitOptions.map((o, i) => (
-                                <button key={o.label} className={`button option${selected === i ? ' selected' : ''}`}
+                                <button key={o.label} className={`option${selected === i ? ' selected' : ''}`}
                                     onClick={o.action} onMouseEnter={() => setSelected(i)}>
-                                    <span className="letter">{optionLetter(i)}</span>{o.label}
+                                    <span className="kc">{optionLetter(i)}</span><span>{o.label}</span>
                                 </button>
                             ))}
+                            <div className="keys"><span><span className="kc">↑</span><span className="kc">↓</span>&nbsp;and&nbsp;<span className="kc">Enter</span></span><span>or press A or B</span></div>
                         </div>
-                        <p className="keys">Use ↑ ↓ and Enter, or press A or B</p>
                     </div>
                 )}
 
-                {/* Results screen (wireframe screen 3) */}
+                {/* Results: score and XP, each hazard, coach */}
                 {phase === 'results' && (
-                    <div className="dialog results" role="dialog" aria-label="Mission results">
-                        <h2 className="title-bar">Mission complete</h2>
+                    <div className="results-screen grid-bg" role="dialog" aria-label="Mission results">
+                        <header className="results-head">
+                            <div>
+                                <div className="eyebrow">Mission 1 · Factory floor</div>
+                                <h1>Mission complete{shownName ? `, ${shownName}` : ''}!</h1>
+                            </div>
+                            <Stars count={resultStars} size={56} big />
+                        </header>
                         <div className="results-grid">
-                            <dl className="stats">
-                                <dt>Final score</dt>
-                                <dd>
-                                    {summary.score} / {summary.maxScore}
-                                    {newBest.score && <span className="badge">New best</span>}
-                                </dd>
-                                <dt>XP earned</dt>
-                                <dd>
-                                    {summary.xp}
-                                    {newBest.xp && <span className="badge">New best</span>}
-                                    {summary.bonuses.allFound > 0 && <small> +{summary.bonuses.allFound} all found</small>}
-                                    {summary.bonuses.noUnsafeChoices > 0 && <small> +{summary.bonuses.noUnsafeChoices} no unsafe choices</small>}
-                                    {summary.bonuses.nearMiss < 0 && <small> {summary.bonuses.nearMiss} near-miss</small>}
-                                </dd>
-                                <dt>Hazards found</dt><dd>{summary.hazardsFound} of {summary.hazardsTotal}</dd>
-                                <dt>Choices</dt><dd>Safe {summary.safeChoices} · Unsafe {summary.unsafeChoices}</dd>
-                                <dt>Near-miss triggered</dt><dd>{summary.nearMiss ? 'Yes' : 'No'}</dd>
-                                {best && (
-                                    <>
-                                        <dt>Your best</dt>
-                                        <dd>
-                                            {best.score} / {summary.maxScore} · {best.xp} XP
-                                            <small>{best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed</small>
-                                        </dd>
-                                    </>
-                                )}
-                            </dl>
-                            <ul className="hazard-list">
+                            <section className="card">
+                                <div className="eyebrow">Score {newBest.score && <span className="pill accent">New best</span>}</div>
+                                <div className="score-num">{summary.score}<small> / {summary.maxScore}</small></div>
+                                <div className="bar score"><div style={{ width: `${scorePct}%` }} /></div>
+                                {best && <p className="note">Best: {best.score} / {summary.maxScore} · {best.xp} XP · {best.runs} {best.runs === 1 ? 'mission' : 'missions'} completed</p>}
+                                <div className="eyebrow">XP earned {newBest.xp && <span className="pill xp">New best</span>}</div>
+                                <div className="xp-num">+{summary.xp} XP</div>
+                                <div className="chips">
+                                    <span className="chip">Points {summary.score}</span>
+                                    {summary.bonuses.allFound > 0 && <span className="chip safe">All found +{summary.bonuses.allFound}</span>}
+                                    {summary.bonuses.noUnsafeChoices > 0 && <span className="chip safe">No unsafe choices +{summary.bonuses.noUnsafeChoices}</span>}
+                                    {summary.bonuses.nearMiss < 0 && <span className="chip bad">Near-miss {summary.bonuses.nearMiss}</span>}
+                                </div>
+                            </section>
+
+                            <section className="card">
+                                <div className="eyebrow" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>Hazards</span><span>{summary.safeChoices} safe · {summary.unsafeChoices} unsafe</span>
+                                </div>
                                 {summary.hazardStatus.map((h) => (
-                                    <li key={h.id}>
-                                        <span>{h.title}</span>
-                                        <span className={`status ${h.status}`}>{STATUS_LABEL[h.status]}</span>
-                                    </li>
+                                    <div key={h.id} className={`hazard-row ${h.status === 'unsafe' ? 'unsafe' : ''}`}>
+                                        <div>
+                                            <img src={hazardArt(h.id)} alt="" />
+                                            <span>{h.title}</span>
+                                            <span className={`pill ${STATUS_PILL[h.status]}`}>{STATUS_LABEL[h.status]}</span>
+                                        </div>
+                                        {summary.chainLink?.hazardId === h.id && (
+                                            <div className="chain">Chain: you picked {summary.chainLink.letter} (“{summary.chainLink.label}”) → a worker nearly slipped.</div>
+                                        )}
+                                    </div>
                                 ))}
-                            </ul>
+                            </section>
+
+                            <section className="card">
+                                <div className="coach-head">
+                                    <img src={PLAYER_ART} alt="" />
+                                    <div><div className="eyebrow">Coach</div><h2>Your debrief</h2></div>
+                                </div>
+                                {coach.messages.map((m) => <p key={m}>{m}</p>)}
+                                <div className="reflect">
+                                    <div className="eyebrow">Reflect</div>
+                                    <p>{coach.question}</p>
+                                </div>
+                                <div className="push actions">
+                                    <div className="keys"><span><span className="kc">Enter</span>&nbsp;Play again</span></div>
+                                    <button className="btn primary" onClick={playAgain}>{Icon.retry} Play again</button>
+                                </div>
+                            </section>
                         </div>
-                        {summary.chainLink && (
-                            <p className="chain-link">
-                                <strong>Chain:</strong> Spill, Option {summary.chainLink.letter} (“{summary.chainLink.label}”) → near-miss
-                            </p>
-                        )}
-                        <div className="coach">
-                            <h3 className="with-icon"><img src="/ui/icon_safety.png" alt="" /> Coach debrief</h3>
-                            {coach.messages.map((m) => <p key={m}>{m}</p>)}
-                            <p className="question"><strong>Reflect:</strong> {coach.question}</p>
-                        </div>
-                        <div className="actions center">
-                            <button className="button primary" onClick={playAgain}>
-                                <img src="/ui/icon_retry.png" alt="" /> Play again
-                            </button>
-                        </div>
-                        <p className="keys center">Press Enter to play again</p>
                     </div>
                 )}
             </div>
+            {fullScreen && <ThemeSwitcher value={themeId} onChange={pickTheme} />}
         </div>
     );
 }

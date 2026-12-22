@@ -99,3 +99,23 @@ export function recordResult (summary: MissionSummary): { previous: BestResults 
     write({ current: null, best });
     return { previous, best };
 }
+
+// ---- Player name (personalises the landing page and results). Stored on its own key, so
+// clearing or bumping the progress save never loses it.
+const NAME_KEY = 'safecall:name';
+export const NAME_MAX = 20;
+
+export function loadName (): string
+{
+    try { return (window.localStorage.getItem(NAME_KEY) ?? '').slice(0, NAME_MAX); } catch { return ''; }
+}
+
+export function saveName (name: string): void
+{
+    try {
+        const clean = name.trim().slice(0, NAME_MAX);
+        if (clean) window.localStorage.setItem(NAME_KEY, clean); else window.localStorage.removeItem(NAME_KEY);
+    } catch {
+        // Storage blocked: the name still shows until reload
+    }
+}
